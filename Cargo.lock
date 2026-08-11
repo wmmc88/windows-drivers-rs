@@ -1153,6 +1153,7 @@ dependencies = [
  "clap",
  "clap-cargo",
  "paste",
+ "prettyplease",
  "regex",
  "rustversion",
  "semver",

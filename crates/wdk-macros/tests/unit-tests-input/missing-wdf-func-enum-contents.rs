@@ -3,7 +3,7 @@
 
 //! Snippet of a bindgen-generated file containing types information used by tests for [`wdk_macros::call_unsafe_wdf_function_binding!`]
 
-pub mod _WDFFUNCENUM;
+pub mod WDFFUNCENUM;
 
 pub type PFN_WDFDRIVERCREATE = ::core::option::Option<
     unsafe extern "C" fn(

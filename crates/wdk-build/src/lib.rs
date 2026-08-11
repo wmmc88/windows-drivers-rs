@@ -30,6 +30,7 @@ mod utils;
 mod bindgen;
 #[doc(hidden)]
 pub mod derives;
+pub mod enum_names;
 
 use cargo_metadata::MetadataCommand;
 use serde::{Deserialize, Serialize};

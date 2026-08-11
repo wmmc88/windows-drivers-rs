@@ -3,7 +3,7 @@
 
 //! Snippet of a bindgen-generated file containing types information used by tests for [`wdk_macros::call_unsafe_wdf_function_binding!`]
 
-pub mod _WDFFUNCENUM {
+pub mod WDFFUNCENUM {
     pub const WdfDriverCreateTableIndex: Type = 116;
     pub const WdfVerifierDbgBreakPointTableIndex: Type = 367;
     // Some entries in `WDFFUNCENUM` do not correspond to bindgen-generated functions (ex. private WDF APIs).

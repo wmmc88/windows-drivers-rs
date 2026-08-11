@@ -38,6 +38,7 @@ use wdk_build::{
     UmdfConfig,
     configure_wdk_library_build_and_then,
     derives::{BaseDerivesCallback, DerivesMap},
+    enum_names::EnumModuleNames,
 };
 
 const OUT_DIR_PLACEHOLDER: &str =
@@ -53,7 +54,7 @@ const WDF_FUNCTION_COUNT_DECLARATION_EXTERNAL_SYMBOL: &str =
     (unsafe { crate::WdfFunctionCount }) as usize";
 
 const WDF_FUNCTION_COUNT_DECLARATION_TABLE_INDEX: &str =
-    "crate::_WDFFUNCENUM::WdfFunctionTableNumEntries as usize";
+    "crate::WDFFUNCENUM::WdfFunctionTableNumEntries as usize";
 
 static WDF_FUNCTION_COUNT_FUNCTION_TEMPLATE: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -650,6 +651,61 @@ pub use {api_subset_name}_constants::*;
     Ok(())
 }
 
+/// Renames every constified enum module in the generated bindings from its C
+/// tag name to the C `typedef` name, so enum variants are reachable without the
+/// underscore-prefixed path.
+///
+/// Runs after all bindgen passes because the rename spans files: a types file
+/// defines the enum, while functions and other subsets' types files reach it
+/// through `use crate::types::*` and refer to it by the typedef name. Only once
+/// every types file has been read is the full set of renames known.
+///
+/// The map is deliberately built from the *pre-rename* sources. Bindgen itself
+/// never learns about the rename, so its `blocklisted_type_implements_trait`
+/// queries — answered from [`DerivesMap`] — continue to use the original names.
+fn rename_enum_modules_to_typedefs(
+    out_path: &Path,
+    api_subset_names: &[String],
+) -> anyhow::Result<EnumModuleNames> {
+    let types_files: Vec<PathBuf> = std::iter::once(out_path.join("base_types.rs"))
+        .chain(
+            api_subset_names
+                .iter()
+                .map(|name| out_path.join(format!("{name}_types.rs"))),
+        )
+        .collect();
+
+    let mut names = EnumModuleNames::default();
+    for path in &types_files {
+        let source = fs::read_to_string(path)
+            .map_err(|source| IoError::with_path(path.clone(), source))?;
+        names.merge(&EnumModuleNames::from_source(&source)?);
+    }
+    info!("Renaming {} enum modules to their typedef names", names.len());
+
+    // Every generated Rust file can reference a renamed enum, not just the ones
+    // that define them.
+    for entry in fs::read_dir(out_path)
+        .map_err(|source| IoError::with_path(out_path.to_path_buf(), source))?
+    {
+        let path = entry
+            .map_err(|source| IoError::with_path(out_path.to_path_buf(), source))?
+            .path();
+        if path.extension().is_none_or(|ext| ext != "rs") {
+            continue;
+        }
+        let source = fs::read_to_string(&path)
+            .map_err(|source| IoError::with_path(path.clone(), source))?;
+        let rewritten = names.rewrite(&source)?;
+        if rewritten != source {
+            fs::write(&path, rewritten)
+                .map_err(|source| IoError::with_path(path.clone(), source))?;
+        }
+    }
+
+    Ok(names)
+}
+
 /// Runs the full bindgen pipeline: `generate_base_types` runs first
 /// sequentially because API-subset type passes need its derive information
 /// (via `BaseDerivesCallback`) and its include set (for `blocklist_file`),
@@ -748,9 +804,31 @@ fn bindgen_pipeline(out_path: &Path, config: &Config) -> anyhow::Result<()> {
     })?;
     api_subset_types.sort_by(|(a, _), (b, _)| a.cmp(b));
 
+    let api_subset_names: Vec<String> = api_subset_types
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let enum_names = rename_enum_modules_to_typedefs(out_path, &api_subset_names)?;
+
+    // The types passes collected these names before the rename, so an enum
+    // still appears here under its tag plus the alias the rename removes.
+    // Re-point them or the aggregator re-exports names that no longer exist.
+    for (_, type_names) in &mut api_subset_types {
+        let mut renamed = Vec::with_capacity(type_names.len());
+        for name in type_names.drain(..) {
+            match enum_names.typedef_for(&name) {
+                Some(typedef) => renamed.push(typedef.to_owned()),
+                // The alias is gone once the module owns its name, so drop it
+                // rather than re-exporting a dangling path.
+                None if enum_names.is_renamed_alias(&name) => {}
+                None => renamed.push(name),
+            }
+        }
+        *type_names = renamed;
+    }
+
     write_aggregated_types(out_path, &api_subset_types)?;
 
-    let api_subset_names: Vec<String> = api_subset_types.into_iter().map(|(s, _)| s).collect();
     write_aggregated_constants(out_path, &api_subset_names)?;
     Ok(())
 }

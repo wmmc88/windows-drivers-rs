@@ -46,7 +46,7 @@ use syn::{
 
 /// Name of the `bindgen`-generated Rust module that contains the `TableIndex`
 /// constants for the `WDF`'s function table
-const WDF_FUNC_ENUM_MOD_NAME: &str = "_WDFFUNCENUM";
+const WDF_FUNC_ENUM_MOD_NAME: &str = "WDFFUNCENUM";
 
 /// A procedural macro that allows WDF functions to be called by name.
 ///
@@ -322,8 +322,7 @@ impl DerivedASTFragments {
                     let wdf_function_table = core::slice::from_raw_parts(wdf_function_table, wdf_function_count);
 
                     core::mem::transmute(
-                        // FIXME: investigate why _WDFFUNCENUM does not have a generated type alias without the underscore prefix
-                        wdf_function_table[wdk_sys::_WDFFUNCENUM::#function_table_index as usize],
+                        wdf_function_table[wdk_sys::WDFFUNCENUM::#function_table_index as usize],
                     )
                 }
             );
@@ -623,7 +622,7 @@ fn generate_cached_function_info(
                     .into(),
             ))
         }
-        // `types.rs` includes only a subset of types listed in _WDFFUNCENUM. Therefore, not finding
+        // `types.rs` includes only a subset of types listed in WDFFUNCENUM. Therefore, not finding
         // a type alias definition is expected behavior.
         Err(_err) => Ok(None),
     }
@@ -1383,7 +1382,7 @@ mod tests {
 
             let expected = Error::new(
                 Span::call_site(),
-                "Failed to find _WDFFUNCENUM module in types.rs file",
+                "Failed to find WDFFUNCENUM module in types.rs file",
             );
 
             pretty_assert_eq!(
@@ -1407,7 +1406,7 @@ mod tests {
 
             let expected = Error::new(
                 Span::call_site(),
-                "Failed to find _WDFFUNCENUM module contents in types.rs file",
+                "Failed to find WDFFUNCENUM module contents in types.rs file",
             );
 
             pretty_assert_eq!(
@@ -1462,7 +1461,7 @@ mod tests {
             let types_ast = parse_quote! {
                 pub type WDF_DRIVER_GLOBALS = _WDF_DRIVER_GLOBALS;
                 pub type PWDF_DRIVER_GLOBALS = *mut _WDF_DRIVER_GLOBALS;
-                pub mod _WDFFUNCENUM {
+                pub mod WDFFUNCENUM {
                     pub type Type = ::core::ffi::c_int;
                     pub const WdfChildListCreateTableIndex: Type = 0;
                     pub const WdfChildListGetDeviceTableIndex: Type = 1;

@@ -28,12 +28,13 @@ cfg-if.workspace = true
 clap = { features = ["derive"], workspace = true }
 clap-cargo.workspace = true
 paste.workspace = true
+prettyplease.workspace = true
 regex = { features = ["unicode-case"], workspace = true }
 rustversion.workspace = true
 semver.workspace = true
 serde = { features = ["derive"], workspace = true }
 serde_json.workspace = true
-syn = { features = ["extra-traits", "full", "parsing"], workspace = true }
+syn = { features = ["extra-traits", "full", "parsing", "visit-mut"], workspace = true }
 thiserror.workspace = true
 tracing.workspace = true
 windows = { features = [
