@@ -221,6 +221,60 @@ pub use self::_MM_MDL_PAGE_CONTENTS_STATE::Type as PMM_MDL_PAGE_CONTENTS_STATE;
     assert!(!rewritten.contains("_MM_MDL_PAGE_CONTENTS_STATE"), "got: {rewritten}");
 }
 
+/// A reference can carry a namespace prefix. Renaming only the first segment
+/// would leave `crate::FOO` naming a module in type position.
+#[test]
+fn rewrite_handles_namespace_qualified_references() {
+    let names = EnumModuleNames::from_source(&enum_module(
+        "_WDF_TRI_STATE",
+        "WDF_TRI_STATE",
+        "WdfFalse",
+    ))
+    .unwrap();
+
+    let consumer = "pub struct S {
+    pub a: crate::WDF_TRI_STATE,
+    pub b: *mut super::_WDF_TRI_STATE::Type,
+}
+";
+    let rewritten = names.rewrite(consumer).unwrap();
+
+    assert!(rewritten.contains("a: crate::WDF_TRI_STATE::Type"), "got: {rewritten}");
+    assert!(rewritten.contains("b: *mut super::WDF_TRI_STATE::Type"), "got: {rewritten}");
+}
+
+/// An already-qualified reference must not gain a second `::Type`.
+#[test]
+fn rewrite_is_idempotent_on_qualified_references() {
+    let source = enum_module("_WDF_TRI_STATE", "WDF_TRI_STATE", "WdfFalse");
+    let names = EnumModuleNames::from_source(&source).unwrap();
+
+    let once = names.rewrite(&source).unwrap();
+    let twice = names.rewrite(&once).unwrap();
+
+    assert_eq!(once, twice, "rewrite should be idempotent");
+    assert!(!twice.contains("Type::Type"), "got: {twice}");
+}
+
+/// Grouped and bare imports still reach the enum through the old tag.
+#[test]
+fn rewrite_handles_grouped_and_bare_imports() {
+    let names = EnumModuleNames::from_source(&enum_module(
+        "_WDF_TRI_STATE",
+        "WDF_TRI_STATE",
+        "WdfFalse",
+    ))
+    .unwrap();
+
+    let consumer = "pub use crate::{_WDF_TRI_STATE, Other};
+pub use crate::_WDF_TRI_STATE;
+";
+    let rewritten = names.rewrite(consumer).unwrap();
+
+    assert!(!rewritten.contains("_WDF_TRI_STATE"), "got: {rewritten}");
+    assert!(rewritten.contains("Other"), "got: {rewritten}");
+}
+
 #[test]
 fn merge_keeps_existing_entries() {
     let mut base =

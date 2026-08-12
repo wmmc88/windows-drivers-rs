@@ -210,43 +210,59 @@ impl Renamer<'_> {
 }
 
 impl VisitMut for Renamer<'_> {
-    fn visit_item_use_mut(&mut self, item_use: &mut ItemUse) {
-        // A tag with several typedefs keeps the extra aliases, and those still
-        // name the module through its old tag.
-        let mut node = &mut item_use.tree;
-        while let UseTree::Path(path) = node {
-            if let Some(typedef) = self
-                .names
-                .typedef_for(&path.ident.to_string())
-                .map(ToOwned::to_owned)
-                && let Some(ident) = self.ident(&typedef)
-            {
-                path.ident = ident;
+    fn visit_use_tree_mut(&mut self, tree: &mut UseTree) {
+        match tree {
+            // An extra alias for a multi-typedef tag still reaches the enum
+            // through the old tag, so it follows the module's new name.
+            UseTree::Path(path) => {
+                if let Some(typedef) = self
+                    .names
+                    .typedef_for(&path.ident.to_string())
+                    .map(ToOwned::to_owned)
+                    && let Some(ident) = self.ident(&typedef)
+                {
+                    path.ident = ident;
+                }
             }
-            node = &mut path.tree;
+            UseTree::Name(name) => {
+                if let Some(typedef) = self
+                    .names
+                    .typedef_for(&name.ident.to_string())
+                    .map(ToOwned::to_owned)
+                    && let Some(ident) = self.ident(&typedef)
+                {
+                    name.ident = ident;
+                }
+            }
+            UseTree::Rename(rename) => {
+                if let Some(typedef) = self
+                    .names
+                    .typedef_for(&rename.ident.to_string())
+                    .map(ToOwned::to_owned)
+                    && let Some(ident) = self.ident(&typedef)
+                {
+                    rename.ident = ident;
+                } else if self.names.is_renamed_alias(&rename.ident.to_string())
+                    && let Some(type_ident) = self.ident("Type")
+                {
+                    // A second typedef can chain off the first alias:
+                    // `pub use self::ALIAS as OTHER;`. Once ALIAS names a
+                    // module, the chain has to go through its `Type`.
+                    *tree = UseTree::Path(syn::UsePath {
+                        ident: rename.ident.clone(),
+                        colon2_token: <syn::Token![::]>::default(),
+                        tree: Box::new(UseTree::Rename(syn::UseRename {
+                            ident: type_ident,
+                            as_token: rename.as_token,
+                            rename: rename.rename.clone(),
+                        })),
+                    });
+                    return;
+                }
+            }
+            UseTree::Glob(_) | UseTree::Group(_) => {}
         }
-
-        // A second typedef can instead chain off the first alias:
-        // `pub use self::ALIAS as OTHER;`. Once ALIAS names a module, the chain
-        // has to go through its `Type`.
-        let UseTree::Rename(rename) = node else {
-            return;
-        };
-        if !self.names.is_renamed_alias(&rename.ident.to_string()) {
-            return;
-        }
-        let Some(type_ident) = self.ident("Type") else {
-            return;
-        };
-        *node = UseTree::Path(syn::UsePath {
-            ident: rename.ident.clone(),
-            colon2_token: <syn::Token![::]>::default(),
-            tree: Box::new(UseTree::Rename(syn::UseRename {
-                ident: type_ident,
-                as_token: rename.as_token,
-                rename: rename.rename.clone(),
-            })),
-        });
+        visit_mut::visit_use_tree_mut(self, tree);
     }
 
     fn visit_item_mod_mut(&mut self, item_mod: &mut syn::ItemMod) {
@@ -265,33 +281,31 @@ impl VisitMut for Renamer<'_> {
     fn visit_type_path_mut(&mut self, type_path: &mut TypePath) {
         visit_mut::visit_type_path_mut(self, type_path);
 
-        let segments = &mut type_path.path.segments;
-        let Some(first) = segments.first() else {
-            return;
-        };
-        let first_name = first.ident.to_string();
-
-        if segments.len() > 1 {
-            // `_TAG::Type` in the defining file follows the module's new name.
-            if let Some(typedef) = self.names.typedef_for(&first_name).map(ToOwned::to_owned)
+        // A reference can carry a namespace prefix (`crate::FOO`), so rename
+        // any segment naming a tag rather than only the first.
+        for index in 0..type_path.path.segments.len() {
+            let segment_name = type_path.path.segments[index].ident.to_string();
+            if let Some(typedef) = self.names.typedef_for(&segment_name).map(ToOwned::to_owned)
                 && let Some(ident) = self.ident(&typedef)
             {
-                segments[0].ident = ident;
+                type_path.path.segments[index].ident = ident;
             }
-        } else if self
-            .names
-            .tag_to_typedef
-            .values()
-            .any(|typedef| typedef == &first_name)
+        }
+
+        // A bare typedef name used as a type resolved to the dropped alias;
+        // after the rename it names a module, so qualify it. Checking the final
+        // segment keeps this correct for prefixed paths and leaves an already
+        // qualified `FOO::Type` alone.
+        let Some(last) = type_path.path.segments.last() else {
+            return;
+        };
+        if self.names.is_renamed_alias(&last.ident.to_string())
+            && let Some(ident) = self.ident("Type")
         {
-            // A bare typedef name used as a type resolved to the dropped alias;
-            // after the rename it names a module, so qualify it.
-            if let Some(ident) = self.ident("Type") {
-                segments.push(syn::PathSegment {
-                    ident,
-                    arguments: syn::PathArguments::None,
-                });
-            }
+            type_path.path.segments.push(syn::PathSegment {
+                ident,
+                arguments: syn::PathArguments::None,
+            });
         }
     }
 }
